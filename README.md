@@ -122,7 +122,7 @@ Note the **server IP address** printed in the terminal — you will need it in t
 
 ### Step 3 — Configure the Training Script
 
-Select a launch script matching your task and method:
+Select a launch script:
 
 | Script | Task | Method |
 |--------|------|--------|
@@ -165,37 +165,66 @@ For **multi-node training**, run the same script on all worker nodes — each no
 NODE_RANK=1 MASTER_ADDR=<head_node_ip> bash qwen3_8b_aopd_distill.sh
 ```
 
-The script will:
-1. Start a Ray cluster (`ray start --head`)
-2. Submit a Ray job running `verl/trainer/main_ppo.py`
-3. Save model checkpoints and TensorBoard logs to `SAVE_DIR`
-
----
-
-## ⚙️ Key Hyperparameters
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `distill.top_k` | Top-K tokens sampled from teacher distribution | `32` |
-| `distill.opd_weight` | Weight of the OPD (exploitation) loss | `1.0` |
-| `distill.gkd_weight` | Weight of the GKD (imitation) loss | `1.0` |
-| `distill.aopd_threshold` | Advantage threshold for routing tokens | `0.1` |
-| `distill.jsd_beta` | JSD loss interpolation (`1`=forward KL, `0`=reverse KL) | `0.5` |
-| `distill_mode` | Training mode: `aopd` / `opd` / `gkd` | `aopd` |
-
 ---
 
 ## 📊 Evaluation
 
-Evaluation scripts are provided in `scripts/eval/`:
+Evaluation is a two-step process: **inference first, then scoring**.
+
+### Step 1 — Run Inference
+
+Generate model outputs using the inference script:
 
 ```bash
-python scripts/eval/eval_benchmark.py \
-    --result_path /path/to/save/results \
-    --checkpoint /path/to/model/checkpoint
+bash scripts/infer/infer_general_auto.sh \
+    /path/to/model/checkpoint \   # model_name_or_path
+    /path/to/input.json \         # json_file (test dataset)
+    /path/to/output_result.json \ # output_path
+    16 \                          # rollout (number of samples per question)
+    32768 \                       # max_new_tokens
+    32768 \                       # max_model_len
+    0.6 \                         # temperature
+    0.95 \                        # top_p
+    20                            # top_k
 ```
 
-Benchmarks supported: math reasoning (DeepMath test split) and tool-use tasks (ToolAlpaca).
+This produces a `.json` result file containing the model's generated responses.
+
+### Step 2 — Score Results
+
+Edit `scripts/eval/eval_benchmark.py` to set the paths and datasets, then run:
+
+```python
+# In eval_benchmark.py, configure:
+RESULT_PATH = "/path/to/directory/containing/result/files"
+
+MODEL_DICT = {
+    "model_key": "your/model/path",   # key must match the result filename
+}
+
+DATASET_DICT = {
+    "aime2024": 6,       # dataset name: number of splits
+    "aime2025": 6,
+    "hmmt_feb_2025": 1,
+}
+
+rollout = 16
+```
+
+The result files are expected to follow the naming convention:
+```
+{dataset}_{model_key}_len{max_token}_t0.6_r{rollout}_{split_idx}_result.json
+```
+
+Then run:
+
+```bash
+python scripts/eval/eval_benchmark.py
+```
+
+Evaluation results (Pass@1, Pass@4, Pass@8, Pass@16) are saved to `{RESULT_PATH}/eval_summary.json`.
+
+Benchmarks supported: `aime2024`, `aime2025`, `hmmt_feb_2025`, `math500`, `gsm8k`.
 
 ---
 
